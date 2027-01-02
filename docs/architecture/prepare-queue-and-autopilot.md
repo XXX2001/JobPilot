@@ -214,7 +214,7 @@ The queue orders eligible complete forms first, followed by forms with a matchin
 
 `backend/applier/autopilot.py#_retry_plan` checks every match of the job. The last request must be failed and have no tab. All applications must be cancelled or failed with a failure event and no send event. Any possible submission blocks a retry. The posting and application are checked again before dispatch.
 
-A form failure requires a matching change since its recorded driver revision or a newer valid answer for the question and employer. Old complete forms are recognised by their last ready check. Failed starts, outages and proven blocked entries wait at least an hour. Model outages do not spend a normal attempt, within five requests total. Ordinarily only one second attempt is allowed. A pair of older known failures on a newly repaired country, city or upload control can receive one migration attempt. Closing a failure withdraws its queued retry.
+A form failure requires a matching change since its recorded driver revision or a newer valid answer for the question and employer. Old complete forms are recognised by their last ready check. Failed starts, outages and proven blocked entries wait at least an hour. Model outages do not spend a normal attempt, within five requests total. A form that a repaired fault held gets one attempt per repair, within ten requests total. Otherwise only one second attempt is allowed. A pair of older known failures on a newly repaired country, city or upload control can receive one migration attempt. Closing a failure withdraws its queued retry.
 
 ### When a form is sent without the owner
 

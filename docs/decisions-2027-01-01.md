@@ -39,5 +39,7 @@ The exact words stay with the owner. "Not recorded" means that no reason of the 
 | One automated try at a reCAPTCHA v2, only as the last thing before the send; the page is watched until the click so that nothing is sent twice | The widget's script may send the form by itself | [captcha](architecture/captcha.md), `backend/applier/harness/agent.py#SendWatch` |
 | Five screens and four settings groups | Fewer places to look | [frontend](architecture/frontend.md) |
 | The wait for a finished reading of the CAPTCHA widget removes the finished tasks itself | The wait could loop for ever and freeze the whole app | `backend/applier/recaptcha_inpage/widget.py` |
+| 2027-01-02: a second look by the form model at the words that hold a complete form; only "harmless" lets an item pass | 95 of 100 recommended advertisements held a word of the lists. Each new site brought another false alarm, and no application was sent. Before this, code alone decided | `backend/applier/harness/second_look.py` |
+| 2027-01-02: one try per repair for a form that a repaired fault held, up to 10 | The limit of two tries kept repaired forms out of the queue | `backend/applier/autopilot.py#REPAIR_TRIES` |
 
-A lesson from the last row: the tests replace the solver, so a change of the solver needs a live trial on a public demo page.
+A lesson from the row on the CAPTCHA widget: the tests replace the solver, so a change of the solver needs a live trial on a public demo page.

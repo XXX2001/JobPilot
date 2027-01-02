@@ -54,6 +54,7 @@ START_SPREAD_MINUTES = 45
 SITE_GAP_SPREAD = 0.5  # up to half of the gap more
 RETRY_AFTER = timedelta(hours=1)  # Wait after a failed form before its one retry.
 RETRIES_A_DAY = 10  # Second forms of a job at most, so that they do not take a whole day.
+REPAIR_TRIES = 10  # Forms of one job at most, one per repair.
 MODEL_TRIES = 5  # Forms of one job at most, when no form model answered for them.
 
 CONFIRMATION = {
@@ -410,6 +411,9 @@ _REPAIRS = (
     # and lists whose entries came late from the server
     re.compile(r"the page says:.*(?:approvisionnement|conditions de votre candidature)|"
                r"no answer for:.*(?:how did you hear|phone device type|country phone code)"),
+    # the advertisement itself, or the site's menu, on the page of the form
+    re.compile(r"the page says:.*(?:vos missions|action logement|actualites|conformite|qualite)|"
+               r"read this on the page:"),
 )
 DRIVER_REVISION = len(_REPAIRS)
 
@@ -482,8 +486,10 @@ async def _retry_plan(db: AsyncSession) -> dict[int, Retry]:
         if any(t.status not in {"failed", "closed"} or (t.reason or "").startswith(MAYBE_SENT)
                or SENT_PERHAPS in (t.reason or "") or t.reason == "interrupted" for t in tries):
             continue
-        if (counted <= 1 or migrated) and len(tries) < MODEL_TRIES and (
-                priority := _priority(last, now, companies[job_id], fixed)):
+        priority = _priority(last, now, companies[job_id], fixed)
+        # A repaired form is tried once per repair, however often the old fault held it.
+        if priority > 0 and len(tries) < REPAIR_TRIES or (
+                priority and (counted <= 1 or migrated) and len(tries) < MODEL_TRIES):
             ready[job_id] = Retry(last, priority)
     if not ready:
         return {}

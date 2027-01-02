@@ -11,6 +11,8 @@ import hashlib
 import json
 import re
 import unicodedata
+import weakref
+from collections import Counter
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
@@ -25,6 +27,7 @@ from backend.applier import site_policy
 from backend.applier.site_policy import own_page, unwrap_linkedin_redirect
 
 from .account_flow import OPT_IN_WORDS
+from .controls import _HOLDS_NONE
 from .execute import worked_outside
 from .form_model import (
     _AGREES,
@@ -1360,6 +1363,8 @@ def _kept_there(line: str, files: Collection[str], profile: bool, listed: Collec
     *outside*: the file names that a page showed somewhere else than in such a list.
     *stored*: the names of all the files that the site listed as stored.
     """
+    # What an empty field says of itself: "No file selected".
+    line = _HOLDS_NONE.sub(" ", line)
     # Also as the line reads with each own name taken out wherever it stands: what runs on
     # directly after the name ("cv.pdfStored resume", two boxes on one line) is no part of it.
     plain = line
@@ -2460,7 +2465,14 @@ READ_PAGE = r"""({whole, behind: allBehind, notice: noticeOfSite, powered, found
     // A banner with no field after it is not the head of a form, and one that is drawn on
     // the form or under it is not in the head of the page.
     pictures.push(...above.filter(([, box]) => !clear(box)));
-    return {posting: posting.filter(([, , r]) => r.height && (postingButton ||
+    // The links of the site's menu and footer, outside every form: they lead to other pages.
+    const menu = [...document.querySelectorAll('nav a[href],header a[href],footer a[href]')]
+        .filter(a => /^https?:$/.test(a.protocol) && !a.closest('form,[role=dialog],dialog') &&
+            a.href.split('#')[0] !== location.href.split('#')[0] &&
+            !a.closest('nav,header,footer').querySelector(
+                'input:not([type=hidden],[type=search]),textarea,select'))
+        .map(a => (a.innerText || a.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean);
+    return {menu, posting: posting.filter(([, , r]) => r.height && (postingButton ||
                 clear(r) && filled.every(f => r.bottom <= f.top))).map(([text, pay]) => [text, pay]),
             words: words.join('\n'), values, hidden, state, behind: behind.join('\n'),
             listed: stored.join('\n'), ticked, tickedBehind: tickedBack, shown, narrowed,
@@ -2483,6 +2495,116 @@ _CLOSED = r"""function () {
 _DUTY = re.compile(
     r"\b(?:approvisionnements?|d[ée]marche (?:qualit[ée]|qh?se)|"
     r"garantir l['’]exactitude des (?:mesures|analyses|r[ée]sultats))\b", re.I)
+
+
+# What a job advertisement may hold that binds whoever applies. Everything else in it says what
+# the job is: 264 of 277 stored postings held a form for a duty, a benefit or the pay (2027-01-02).
+_AD_TAKES = re.compile(
+    r"\b(?:talent ?(?:pool|community|network|bank)|vivier|cvtheque|newsletters?|job alerts?|"
+    r"alertes? (?:emploi|e-?mail)|marketing (?:e-?mails?|messages?|communications?)|"
+    r"(?:application|processing|registration|training|admin\w*) fees?|"
+    r"frais (?:de (?:dossier|inscription|candidature|formation|traitement|gestion)|d'inscription)|"
+    r"a (?:votre|la) charge du candidat|a votre charge|bearbeitungsgebuhr\w*|"
+    r"you (?:must|will|shall|need to) pay|vous (?:devez|devrez) (?:payer|regler))\b|"
+    r"\b(?:share[ds]?|sharing|transmis\w*|transmett\w*|communiqu\w*|partag\w*|weitergegeben)\b"
+    r".{0,60}\b(?:partners?|partenaires?|third part\w+|tiers|dritte\w*)\b")
+_AD_AGREES = re.compile(
+    r"\b(?:i|je|ich)\s+(?:\w+\s+)?" + _AGREES + r"\w*|\bj'\s*(?:accepte|atteste|autorise|ai\s+lu)\b|"
+    r"\bje\s+(?:consens|soussigne)|\bsur\s+l'honneur\b")
+
+
+# Who or what the sentence is about, and what it takes from them.
+_AD_APPLICANT = re.compile(
+    r"\b(?:candidates?|candidats?|applicants?|bewerber\w*|postulants?|vos donnees|ihre daten|your data)\b")
+_AD_DOES = re.compile(
+    r"\b(?:share[ds]?|sharing|sell|sold|transfer\w*|pass(?:ed)? on|disclos\w*|forward\w*|transmis\w*|"
+    r"transmett\w*|communiquee?s?|partagee?s?|cedee?s?|vendue?s?|proposee?s?|weitergegeben|weitergabe|"
+    r"weitergeleitet|authori[sz]\w*|autoris\w*|subscrib\w*|abonn\w*|inscri(?:t|ts|te|tes|vez)|"
+    r"vaut|valent|emporte|implique|constitutes?|implies|means|gilt|accept\w*|agree\w*|consent\w*|"
+    r"pay|pays|paid|payer|paye\w*|payez|regler|charged?|fees?|frais|kosten|zahl\w*|participation de|"
+    r"background checks?|credit checks?|contact (?:their|your))\b")
+_AD_SELLS = re.compile(
+    r"\b(?:abonnements? (?:de|a)|subscription|debite\w*|(?:compte|account|konto) premium|premium (?:account|plan)|"
+    r"preleve\w* (?:sur|apres|de)|offres? (?:commercial|promotionnel|partenaire)\w*|abgebucht|"
+    r"(?:offers|jobs|offres|angebote)\b.{0,20}\b(?:by|par|per) e-?mail)\b")
+# What the work asks for, in an advertisement: travel, shifts, weekends.
+_AD_WORK = re.compile(
+    r"\b(?:vous|you) (?:acceptez|accept|agree to) (?:les |le |des |de |d'|to )?(?:\w+ )?"
+    r"(?:deplacements?|travail\w*|horaires|week-?ends?|astreintes|nuits?|shifts?|travel\w*|work\w*)\b")
+
+
+def _ad_binds(said: str) -> bool:
+    """Whether a sentence of an advertisement takes something from whoever applies."""
+    text = _AD_WORK.sub(" ", re.sub(
+        r"\bvous vous reconnaissez\b|\babonnements? (?:de |aux? )?transports?\b|"
+        r"\bdebutant\w* accepte\w*\b", " ", _normal(said)))
+    about = (_APPLYING.search(text) or _YOURS.search(text) or _PERSONAL.search(text)
+             or _AD_APPLICANT.search(text))
+    return bool(
+        _AD_TAKES.search(text) or _AD_SELLS.search(text) or _AD_AGREES.search(text)
+        or _YOU_AGREE.search(text) or about and _AD_DOES.search(text)
+        or _BY_SENDING.search(text) and (re.search(_AGREES, text) or _LEGAL.search(text)
+                                         or OPT_IN_WORDS.search(text)))
+
+
+def _bare(text: str) -> str:
+    return " ".join(re.findall(r"\w+", _normal(text)))
+
+
+def without_the_menu(texts: list[str], menu: list[str]) -> list[str]:
+    """The words without the names of links in the menu and the footer ("News", "Prices").
+
+    Only a line that is such a name and nothing more, and that stands nowhere else: a box of
+    the form can bear the same name. The browser and the block reader each give a line once.
+    """
+    names = Counter(_normal(name) for name in menu if not _ad_binds(name))
+    shown = Counter(_normal(line) for text in texts for line in text.split("\n"))
+    return ["\n".join(
+        "—" if 0 < shown[_normal(line)] <= 2 * names[_normal(line)] else line
+        for line in text.split("\n")) for text in texts] if names else texts
+
+
+def stands_in_the_ad(said: str, ad: str) -> bool:
+    """Whether a heading is of the advertisement: "Lyon, France | Quality Control".
+
+    Each part is a line of it or stands there in two words or more, and names no person.
+    """
+    known, lines = f" {_bare(ad)} ", {_bare(line) for line in ad.splitlines()}
+    parts = [_bare(part) for part in re.split(r"[|•·–]", said) if _bare(part)]
+    return bool(parts) and not _ad_binds(said) and not re.search(_PERSON, _normal(said)) and all(
+        part in lines or len(part.split()) >= 2 and f" {part} " in known for part in parts)
+
+
+def without_the_ad(text: str, ad: str) -> str:
+    """The words of a page without the sentences of the job's own advertisement.
+
+    *ad*: the posting as the job site gave it. Only whole sentences that stand there word for
+    word are left out, and none that binds whoever applies. An amount alone on its line says
+    nothing about what it is for, so it is still judged.
+    """
+    known, lines = f" {_bare(ad)} ", {_bare(line) for line in ad.splitlines()}
+    if len(known) < 200:
+        return text
+
+    def _left(said: str) -> str:
+        bare = _bare(said)
+        if not re.search(r"[^\W\d_]{4}", bare) or _ad_binds(said):
+            return said
+        whole = bare in lines or len(bare.split()) >= 4 and f" {bare} " in known
+        return "—" if whole else said
+
+    out, kept = [], 0
+    for line in text.split("\n"):
+        if _ad_binds(line):
+            # Under "By applying you accept:" stands what is accepted.
+            kept = 8 if _normal(line).endswith(":") else 0
+        elif kept:
+            kept -= 1
+        else:
+            line = "—" if _left(line) == "—" else " ".join(
+                _left(part) for part in re.split(r"(?<=[.!?;:])\s+", line))
+        out.append(line)
+    return "\n".join(out)
 
 
 @dataclass
@@ -2536,8 +2658,15 @@ class PageRead:
     addresses: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
     signature: str = ""
     posting: list[tuple[str, bool]] = field(default_factory=list[tuple[str, bool]])
+    ad: str = ""  # the advertisement of the job, as its job site gave it
+    menu: list[str] = field(default_factory=list[str])  # names of links in the site's menus
 
     def consent_words(self) -> list[str]:
+        """The words to judge: without the advertisement of this job and the site's menu."""
+        return [without_the_ad(text, self.ad)
+                for text in without_the_menu(self._without_the_posting(), self.menu)]
+
+    def _without_the_posting(self) -> list[str]:
         """Resolve ambiguous words only in the same posting above the newly opened form.
 
         Both the browser and the block reader must show the exact same standalone
@@ -2664,6 +2793,10 @@ def _hidden_choice(name: str, value: str) -> bool:
     named = _normal(re.sub(r"[\W_]+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)))
     if re.search(r"\b(?:resume|cv|curriculum|lebenslauf|cover letter|profile)\b", named):
         return True  # A document that the site chose.
+    # The key by which a site knows its own form again: its letters mean nothing.
+    if re.search(r"\b(?:csrf|xsrf|anti ?forgery|authenticity token|request verification token|"
+                 r"view ?state\w*|event validation)\b", named):
+        return False
     return _says_more(_normal(re.sub(r"[\W_]+", " ", text)))
 
 
@@ -3014,6 +3147,10 @@ def account_address(over: Iterable[str], *own: str) -> bool:
         _PERSON, text) for text in left)
 
 
+#: The advertisement of the job whose form stands on a tab.
+ADS: weakref.WeakKeyDictionary[Page, str] = weakref.WeakKeyDictionary()
+
+
 async def _read(page: Page, facts: list[Fact] | tuple[()] = ()) -> PageRead:
     # "The dialog, and what stands behind it" only on the own form of a job site where that
     # was read live, and not on a tab where JobPilot worked outside every modal dialog.
@@ -3078,6 +3215,8 @@ async def _read(page: Page, facts: list[Fact] | tuple[()] = ()) -> PageRead:
         ticked_also=[name for _, _, f in read for name in f["tickedAlso"]],
         addresses=addresses,
         posting=frames[0]["posting"] if len(read) == len(frames) == 1 else [],
+        ad=ADS.get(page, ""),
+        menu=[name for f in frames for name in f["menu"]],
         unlisted_files=[(frame, f["document"], node, name) for frame, back, f in read
                         if not back for name, node in f["fileValues"]],
         # What stands behind the dialog may change as it likes, a frame there as well: its

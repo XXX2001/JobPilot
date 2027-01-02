@@ -682,13 +682,24 @@ def required_terms(
             path = re.sub(r"[\W_]+", " ", _normal(unquote(urlsplit(target).path)))
             if not target or OPT_IN_WORDS.search(path) or _COSTS.search(path):
                 return None  # A link can contradict its title.
-    # "Nearby" may rule out a notice. Only the box's own statement can authorise one.
-    elif only_affirms(action.get("full_label") or action.get("label", "")):
-        return None
 
     def _ok(text: str) -> bool:
         return (accept and notice_only(text, company, names)) or (
             declare and declares_notice(text, company, names))
+
+    # A bare "J'accepte" beside its statement (live 2026-12-30 and 2027-01-02: Eurofins on
+    # LinkedIn). What stands near may be about anything: it authorises only when the whole of it
+    # is the declaration, and `hides_more` still judges all that the page shows at the box.
+    beside = ""
+    if not _only_yes(action) and only_affirms(action.get("full_label") or action.get("label", "")):
+        if _question(action) or not (declare and declares_notice(around, company, names)):
+            return None
+        # Without the heading above it: as the line stands on the page, so it is recognised there.
+        spoken = around.split()
+        beside = next((" ".join(spoken[at:]) for at in range(min(len(spoken), 8), -1, -1)
+                       if (not at or _plain_heading(" ".join(spoken[:at])))
+                       and declares_notice(" ".join(spoken[at:]), company, names)), "")
+        judged = [beside]
 
     # The "declare" verb trips _MORE_ASKED on the statement; that is the accepted declaration.
     more_around = bool(_MORE_ASKED.search(_normal(around))) and not (
@@ -703,7 +714,7 @@ def required_terms(
         # What stands around the box may ask for more than its label says.
         and not OPT_IN_WORDS.search(around) and not more_around
     ):
-        return _words(action)
+        return beside or _words(action)
     return None
 
 

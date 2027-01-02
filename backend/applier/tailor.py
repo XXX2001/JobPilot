@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -172,9 +173,10 @@ async def choose_cv(
         base_pages = _pages(base_pdf)
 
         earlier = await _newest_valid(db, match_id, "cv", data_dir)
-        # An earlier CV is used again only when its edits pass today's checks on today's CV
-        # and it kept the page count. Otherwise a new one is made.
-        if earlier is not None and _passes_strict(
+        # An earlier CV is used again only when the base CV did not change since, its edits pass
+        # today's checks on today's CV, and it kept the page count. Otherwise a new one is made.
+        changed = datetime.fromtimestamp(source.stat().st_mtime, UTC).replace(tzinfo=None)
+        if earlier is not None and earlier.created_at > changed and _passes_strict(
                 earlier.diff_json, source.read_text(encoding="utf-8", errors="replace"),
                 additional_context(profile) or "",
         ) and base_pages is not None and (
